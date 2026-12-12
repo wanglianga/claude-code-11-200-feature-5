@@ -9,19 +9,35 @@ body {
 }
 
 main {
-  max-width: 780px;
+  max-width: 900px;
   margin: 0 auto;
-  padding: 14px 16px 28px;
+  padding: 14px 16px 32px;
 }
 
 h1 {
   font-size: 22px;
-  margin: 8px 0 12px;
+  margin: 8px 0 6px;
 }
 
 h2 {
   font-size: 16px;
-  margin: 18px 0 8px;
+  margin: 20px 0 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.hint {
+  color: #44536f;
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+
+.error {
+  color: #b3261e;
+  font-weight: 700;
 }
 
 nav {
@@ -39,37 +55,35 @@ label {
 }
 
 button,
-select {
+select,
+input {
   font: inherit;
   padding: 0.3rem 0.6rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .status {
   margin: 6px 0 10px;
 }
 
-#budget-ok[data-ok='true'] {
-  color: #0a7d33;
-  font-weight: 700;
-}
-
-#budget-ok[data-ok='false'] {
-  color: #b3261e;
-  font-weight: 700;
-}
-
+/* 原生 240×120，CSS 放大 2 倍并保持硬边像素 */
 .screens {
-  display: flex;
   width: max-content;
   border: 1px solid #2c3e63;
 }
 
-/* 原生 240×120，CSS 放大 1.5 倍且保持硬边像素；接缝严格位于合并画面正中 */
-.screens canvas {
-  width: 360px;
-  height: 180px;
+#sky {
+  width: 480px;
+  height: 240px;
   display: block;
-  margin: 0;
   background: #0b1328;
   image-rendering: pixelated;
 }
@@ -84,15 +98,83 @@ table {
 th,
 td {
   border: 1px solid #c7d2e2;
-  padding: 3px 6px;
+  padding: 4px 6px;
   text-align: left;
+  vertical-align: top;
 }
 
 th {
   background: #eef2f8;
 }
 
-td.seam {
-  max-width: 180px;
-  word-break: break-all;
+.ledger {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.state {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+.state-queued {
+  background: #e7ecf5;
+  color: #44536f;
+}
+
+.state-preparing,
+.state-partial,
+.state-delivering {
+  background: #fff2cc;
+  color: #8a5b00;
+}
+
+.state-completed {
+  background: #d6f5df;
+  color: #0a7d33;
+}
+
+.state-cancelled {
+  background: #f6dcdb;
+  color: #b3261e;
+}
+
+.plate-cell .download {
+  color: #0a5bd0;
+  font-weight: 700;
+}
+
+.plate-cell .pending {
+  color: #7a869c;
+}
+
+.ops {
+  white-space: nowrap;
+}
+
+.ops button {
+  padding: 0.15rem 0.4rem;
+  margin: 1px;
+  font-size: 12px;
+}
+
+.ops .cancel {
+  color: #b3261e;
+}
+
+#op-log {
+  background: #0f1b30;
+  color: #cfe0ff;
+  font: 12px/1.5 ui-monospace, monospace;
+  padding: 10px;
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.canvas-probe {
+  display: none;
 }

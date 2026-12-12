@@ -1,89 +1,94 @@
-import { useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { HEIGHT, WIDTH, type Edition, type Plate } from './geometry';
 import {
-  JUDGMENT_BUDGET,
-  PlanetariumController,
-  type Edition,
-} from './projection';
-import { buildWalkthrough } from './walkthrough';
-import { SCREEN_HEIGHT, SCREEN_WIDTH } from './geometry';
+  acceptOrder,
+  boot,
+  cancelOrder,
+  delayPlate,
+  display,
+  releasePlate,
+  station,
+  turn,
+} from './store';
+import { plateLabel } from './station';
 import './style.css';
 
-const BEARINGS = [350, 352, 354, 356, 358, 0, 2, 4, 6, 8, 10, 12, 120];
+const BEARINGS = [0, 12, 120, 350, 352, 354, 356, 358, 2, 4, 6, 8, 10];
 
-const controller = new PlanetariumController();
-const steps = buildWalkthrough();
+const STATE_TEXT: Record<string, string> = {
+  queued: '排队中',
+  preparing: '制作中',
+  delivering: '交付中',
+  partial: '制作中',
+  completed: '已完成',
+  cancelled: '已取消',
+};
 
 export default function App() {
-  const snapshot = useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.getSnapshot(),
+  const [edition, setEdition] = useState<Edition>('A');
+  const [bearing, setBearing] = useState(0);
+  const [label, setLabel] = useState('');
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    boot()
+      .then(() => {
+        if (!alive) return;
+        setReady(true);
+        turn('A', 0);
+      })
+      .catch((err) => {
+        if (alive) setError(String(err));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const displayFrame = useSyncExternalStore(
+    (listener) => display.subscribe(listener),
+    () => display.snapshot(),
   );
-  const leftRef = useRef<HTMLCanvasElement>(null);
-  const rightRef = useRef<HTMLCanvasElement>(null);
-  const runningRef = useRef(false);
-
-  const stepIndex = useMemo(
-    () =>
-      snapshot.frames.length >= steps.length
-        ? steps.length
-        : snapshot.frames.length,
-    [snapshot.frames.length],
+  const stationSnap = useSyncExternalStore(
+    (listener) => station.subscribe(listener),
+    () => station.getSnapshot(),
   );
 
-  const bindCanvases = (canvas: HTMLCanvasElement | null) => {
-    if (canvas && leftRef.current && rightRef.current) {
-      controller.bind(leftRef.current, rightRef.current);
-    }
+  const canvasRef = useCallback((canvas: HTMLCanvasElement | null) => {
+    if (canvas) display.bind(canvas);
+  }, []);
+
+  const doTurn = (nextEdition: Edition, nextBearing: number) => {
+    setEdition(nextEdition);
+    setBearing(nextBearing);
+    turn(nextEdition, nextBearing);
   };
 
-  const stepOnce = async () => {
-    if (runningRef.current || stepIndex >= steps.length) return;
-    runningRef.current = true;
-    try {
-      const next = steps[stepIndex];
-      await controller.show(next.edition, next.centre);
-    } finally {
-      runningRef.current = false;
-    }
+  const doAccept = () => {
+    acceptOrder(label.trim());
+    setLabel('');
   };
-
-  const runAll = async () => {
-    if (runningRef.current) return;
-    runningRef.current = true;
-    try {
-      while (controller.getSnapshot().frames.length < steps.length) {
-        const next = steps[controller.getSnapshot().frames.length];
-        // show 内部串行排队，并等待两块幕布实际出画后才继续下一帧
-        await controller.show(next.edition, next.centre);
-      }
-    } finally {
-      runningRef.current = false;
-    }
-  };
-
-  const reset = () => {
-    controller.resetWalkthrough();
-  };
-
-  const manualShow = (edition: Edition, centre: number) => {
-    void controller.show(edition, centre);
-  };
-
-  const finished = snapshot.frames.length === steps.length;
 
   return (
     <main>
-      <h1>双幕星图放映台</h1>
+      <h1>天文馆分色制版台</h1>
+      <p className="hint">
+        在放映台上选定版次与朝向，按下“接单制版”即锁定当前已呈现的星图。每单双墨分版，
+        两份成品均可下载后该单才完成；最多三单并行制作。
+      </p>
 
-      <nav>
+      {error ? <p className="error">初始化失败：{error}</p> : null}
+
+      <nav aria-label="放映台控制">
         <label>
           星表
           <select
             id="edition"
-            value={snapshot.edition}
-            onChange={(event) =>
-              manualShow(event.target.value as Edition, snapshot.centre)
-            }
+            value={edition}
+            onChange={(event) => doTurn(event.target.value as Edition, bearing)}
+            disabled={!ready}
           >
             <option value="A">A 版</option>
             <option value="B">B 版</option>
@@ -92,11 +97,10 @@ export default function App() {
         <label>
           接缝朝向
           <select
-            id="centre"
-            value={snapshot.centre}
-            onChange={(event) =>
-              manualShow(snapshot.edition, Number(event.target.value))
-            }
+            id="bearing"
+            value={bearing}
+            onChange={(event) => doTurn(edition, Number(event.target.value))}
+            disabled={!ready}
           >
             {BEARINGS.map((value) => (
               <option key={value} value={value}>
@@ -105,75 +109,125 @@ export default function App() {
             ))}
           </select>
         </label>
-        <button id="next" type="button" onClick={() => void stepOnce()}>
-          下一帧
-        </button>
-        <button id="auto" type="button" onClick={() => void runAll()}>
-          自动走查
-        </button>
-        <button id="reset" type="button" onClick={reset}>
-          重置计数
+        <label>
+          单名
+          <input
+            id="order-label"
+            value={label}
+            placeholder="甲/乙/丙"
+            onChange={(event) => setLabel(event.target.value)}
+            disabled={!ready}
+          />
+        </label>
+        <button id="accept" type="button" onClick={doAccept} disabled={!ready}>
+          接单制版
         </button>
       </nav>
 
-      <p className="status" id="status">
-        当前：<output id="shown">{`${snapshot.edition} 版 / ${snapshot.centre} 度`}</output>
-        ｜累计投影判断：
-        <output id="cumulative">{snapshot.cumulativeJudgments}</output>
-        / {JUDGMENT_BUDGET}
-        ｜预算：
-        <output id="budget-ok" data-ok={snapshot.budgetOk}>
-          {snapshot.budgetOk ? '达标' : '超限'}
+      <p className="status">
+        当前呈现：
+        <output id="shown" data-ready={displayFrame.renderSeq > 0 ? String(displayFrame.renderSeq) : ''}>
+          {`${displayFrame.edition} 版 / ${displayFrame.bearing} 度 · 呈现#${displayFrame.renderSeq}`}
         </output>
-        ｜进度：
-        <output id="progress">{`${snapshot.frames.length}/${steps.length}`}</output>
-        <span id="done" data-finished={finished}>
-          {finished ? '走查完成' : ''}
-        </span>
+        ｜在制：<output id="active">{stationSnap.active}</output> / {stationSnap.maxConcurrent}
       </p>
 
       <div className="screens">
-        <canvas
-          id="left-screen"
-          ref={(canvas) => {
-            leftRef.current = canvas;
-            bindCanvases(canvas);
-          }}
-          width={SCREEN_WIDTH}
-          height={SCREEN_HEIGHT}
-        />
-        <canvas
-          id="right-screen"
-          ref={(canvas) => {
-            rightRef.current = canvas;
-            bindCanvases(canvas);
-          }}
-          width={SCREEN_WIDTH}
-          height={SCREEN_HEIGHT}
-        />
+        <canvas id="sky" ref={canvasRef} width={WIDTH} height={HEIGHT} aria-label="放映星图" />
       </div>
 
       <section>
-        <h2>首次出画前的星表组织量</h2>
-        <table id="organize-table">
+        <h2>
+          接单列表
+          <span className="ledger">
+            额外像素缓冲：<output id="buffer-live">{stationSnap.buffer.live}</output> B
+            ｜峰值：<output id="buffer-peak">{stationSnap.buffer.peak}</output> B / {stationSnap.buffer.budget} B
+          </span>
+        </h2>
+        <table id="order-table">
           <thead>
             <tr>
-              <th>星表</th>
-              <th>组织记录量</th>
-              <th>组织等待 (ms)</th>
+              <th>单号</th>
+              <th>单名</th>
+              <th>状态</th>
+              <th>锁定版次/朝向/呈现#</th>
+              <th>青版</th>
+              <th>橙版</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
-            {snapshot.organize.length === 0 ? (
+            {stationSnap.orders.length === 0 ? (
               <tr>
-                <td colSpan={3}>尚未组织</td>
+                <td colSpan={7}>尚未接单</td>
               </tr>
             ) : (
-              snapshot.organize.map((item) => (
-                <tr key={item.edition}>
-                  <td>{item.edition} 版</td>
-                  <td>{item.records}</td>
-                  <td>{item.elapsedMs.toFixed(2)}</td>
+              stationSnap.orders.map((order) => (
+                <tr key={order.id} id={`order-${order.id}`} data-state={order.state}>
+                  <td>{order.id}</td>
+                  <td>{order.label || '—'}</td>
+                  <td className="state-cell">
+                    <span className={`state state-${order.state}`}>
+                      {STATE_TEXT[order.state] ?? order.state}
+                    </span>
+                  </td>
+                  <td>{`${order.edition} / ${order.bearing}° / #${order.renderSeq}`}</td>
+                  {[0, 1].map((plate) => {
+                    const slot = order.plates[plate];
+                    return (
+                      <td key={plate} className="plate-cell">
+                        {slot.url ? (
+                          <a
+                            id={`${order.id}-plate-${plate}`}
+                            className="download"
+                            href={slot.url}
+                            download={`${order.id}-${order.edition}-${order.bearing}-${plate}.png`}
+                          >
+                            下载{plateLabel(plate as Plate)}
+                          </a>
+                        ) : (
+                          <span className="pending">
+                            {order.state === 'cancelled'
+                              ? '不可领取'
+                              : order.plates[plate].png
+                                ? '交付中'
+                                : '制作中'}
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="ops">
+                    <button
+                      type="button"
+                      className="cancel"
+                      data-cancel={order.id}
+                      onClick={() => cancelOrder(order.id)}
+                      disabled={order.state === 'cancelled' || order.state === 'completed'}
+                    >
+                      取消
+                    </button>
+                    {[0, 1].map((plate) => (
+                      <span key={plate} className="delay-ops">
+                        <button
+                          type="button"
+                          data-delay={`${order.id}-${plate}`}
+                          onClick={() => delayPlate(order.id, plate as Plate, 2500)}
+                          disabled={order.state === 'cancelled' || order.state === 'completed'}
+                        >
+                          延{plateLabel(plate as Plate)}
+                        </button>
+                        <button
+                          type="button"
+                          data-release={`${order.id}-${plate}`}
+                          onClick={() => releasePlate(order.id, plate as Plate)}
+                          disabled={order.state === 'cancelled' || order.state === 'completed'}
+                        >
+                          放行{plateLabel(plate as Plate)}
+                        </button>
+                      </span>
+                    ))}
+                  </td>
                 </tr>
               ))
             )}
@@ -182,46 +236,42 @@ export default function App() {
       </section>
 
       <section>
-        <h2>逐帧出画记录</h2>
-        <table id="frame-table">
+        <h2>响应与缓冲记录</h2>
+        <p className="hint">
+          转向/取消的响应耗时显示于下方日志；额外像素缓冲仅计索引图（1 字节/像素），
+          编码成品 PNG 与唯一可见画布另计。
+        </p>
+        <table id="ledger-table">
           <thead>
             <tr>
-              <th>#</th>
-              <th>星表</th>
-              <th>朝向</th>
-              <th>标记</th>
-              <th>左幕判断/落笔/等待ms</th>
-              <th>右幕判断/落笔/等待ms</th>
-              <th>帧判断</th>
-              <th>累计</th>
-              <th>跨接缝星</th>
-              <th>整帧等待ms</th>
+              <th>时间 (ms)</th>
+              <th>单号</th>
+              <th>缓冲字节</th>
+              <th>说明</th>
             </tr>
           </thead>
           <tbody>
-            {snapshot.frames.map((frame, index) => (
-              <tr key={frame.seq} id={`frame-row-${index}`}>
-                <td>{frame.seq}</td>
-                <td>{frame.edition}</td>
-                <td>{frame.centre}</td>
-                <td>
-                  {[
-                    steps[index]?.farJump ? '远跳' : '',
-                    steps[index]?.editionSwitch ? '切版' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ') || '—'}
-                </td>
-                <td>{`${frame.left.judgments}/${frame.left.drawn}/${frame.left.waitMs.toFixed(2)}`}</td>
-                <td>{`${frame.right.judgments}/${frame.right.drawn}/${frame.right.waitMs.toFixed(2)}`}</td>
-                <td>{frame.frameJudgments}</td>
-                <td>{frame.cumulativeJudgments}</td>
-                <td className="seam">{frame.seamIds.join(', ') || '—'}</td>
-                <td>{frame.totalWaitMs.toFixed(2)}</td>
+            {stationSnap.ledger.length === 0 ? (
+              <tr>
+                <td colSpan={4}>尚无记录</td>
               </tr>
-            ))}
+            ) : (
+              stationSnap.ledger.map((entry, index) => (
+                <tr key={`${entry.at}-${index}`}>
+                  <td>{entry.at.toFixed(1)}</td>
+                  <td>{entry.orderId}</td>
+                  <td>{entry.liveBytes}</td>
+                  <td>{entry.note}</td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
+      </section>
+
+      <section>
+        <h2>操作日志</h2>
+        <pre id="op-log">{stationSnap.log.join('\n')}</pre>
       </section>
     </main>
   );
